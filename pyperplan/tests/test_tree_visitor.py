@@ -1,6 +1,6 @@
 import itertools
 
-from pytest import raises
+from pytest import mark, raises
 
 import pyperplan.pddl.tree_visitor as pddl_tree_visitor
 from pyperplan.pddl.lisp_parser import parse_lisp_iterator
@@ -160,6 +160,69 @@ def test_action_effects():
     assert len(all_effects_del) == len(all_effects_del_name)
     assert set(all_effects_add) == set(all_effects_add_name)
     assert set(all_effects_del) == set(all_effects_del_name)
+
+
+@mark.parametrize(
+    ("parameters", "precondition", "effect"),
+    [
+        ("?x", "(clear ?z)", "(clear ?x)"),
+        ("?x", "(and (clear ?x) (clear ?z))", "(clear ?x)"),
+        ("?x", "(clear ?x)", "(clear ?z)"),
+        ("?x ?y", "(clear ?x)", "(and (clear ?y) (on ?x ?z))"),
+        ("?x", "(clear ?x)", "(not (clear ?z))"),
+        ("?x", "(clear ?x)", "(and (clear ?x) (not (clear ?z)))"),
+        ("", "(clear ?z)", "(and)"),
+    ],
+)
+def test_undeclared_action_variable(parameters, precondition, effect):
+    parser = Parser("")
+    parser.dom_input = f"""
+    (define (domain scope-check)
+      (:predicates (clear ?item) (on ?left ?right))
+      (:action finish
+        :parameters ({parameters})
+        :precondition {precondition}
+        :effect {effect}))
+    """
+    with raises(SemanticError, match=r"undeclared variable \?z in action finish"):
+        parser.parse_domain(False)
+
+
+def test_action_variable_scope():
+    parser = Parser("")
+    parser.dom_input = """
+    (define (domain scope-check)
+      (:predicates (clear ?item))
+      (:action first
+        :parameters (?z)
+        :precondition (clear ?z)
+        :effect (clear ?z))
+      (:action finish
+        :parameters ()
+        :precondition (clear ?z)
+        :effect (and)))
+    """
+    with raises(SemanticError, match=r"undeclared variable \?z in action finish"):
+        parser.parse_domain(False)
+
+
+@mark.parametrize(("parameters", "argument"), [("?x", "?x"), ("", "a")])
+def test_action_variable_and_constant(parameters, argument):
+    parser = Parser("")
+    parser.dom_input = f"""
+    (define (domain scope-check)
+      (:predicates (clear ?item) (marked ?item))
+      (:constants a)
+      (:action finish
+        :parameters ({parameters})
+        :precondition (clear {argument})
+        :effect (and (marked {argument}) (not (clear {argument})))))
+    """
+    action = parser.parse_domain(False).actions["finish"]
+    for predicate in itertools.chain(
+        action.precondition, action.effect.addlist, action.effect.dellist
+    ):
+        assert [name for name, _ in predicate.signature] == [argument]
 
 
 def test_domain_name():
